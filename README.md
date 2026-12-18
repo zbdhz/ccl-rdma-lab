@@ -1,4 +1,6 @@
-# ccl-rdma-lab：SimAI + SimCCL + ns-3 软件仿真实验
+# ccl-rdma-lab-pangu · SimAI + SimCCL + ns-3 软件仿真实验
+
+本分支从原实验归档 `b7277e4` 建立，用于独立开展其他业务仿真。历史教程与论文中的绝对路径指向原工作区。在本机运行新实验时请使用 `/home/gtx/rdma/ccl-rdma-lab-pangu`。
 
 [2026-12-18 研究交接与会话纪要](docs/paper/handoff-2026-12-18.md) · [源码教程](docs/codebase-tutorial/index.md) · [实验与论文](docs/paper/README.md)
 
@@ -7,8 +9,8 @@
 ## 获取并构建
 
 ```bash
-git clone https://github.com/zbdhz/ccl-rdma-lab.git
-cd ccl-rdma-lab
+git clone --branch pangu https://github.com/zbdhz/ccl-rdma-lab.git ccl-rdma-lab-pangu
+cd ccl-rdma-lab-pangu
 git submodule update --init SimAI
 git -C SimAI submodule update --init SimCCL ns-3-alibabacloud
 mkdir -p logs
@@ -31,7 +33,7 @@ cd /path/to/ccl-rdma-lab
 
 ### 八卡 AllReduce 选路对照
 
-在包含 `ecn-quadrant-cc-lb` 网络后端改动和配套 SimAI 前端改动的工作区执行 `./build.sh`，然后运行：
+完成构建后，在本工作区运行以下命令。
 
 ```bash
 python3 run-dcqcn-lb-comparison.py --seed 1
@@ -154,8 +156,7 @@ mkdir -p logs
 不调用上游向 `/etc/astra-sim` 创建目录的包装脚本。整个实验放在本目录。
 
 Git 子模块指针锁定实际源码版本，`versions.json` 同时记录 Fork 地址、实际 commit 和上游基线。
-当前仓库的 `SimAI` 指向 `zbdhz/SimAI` 的 `local-rdma` 分支中的固定提交。
-ns-3 当前实验分支为 `ecn-quadrant-cc-lb`，原基线保存在 `simai-lab-baseline`。复现实验时用 `git submodule update --init` 检出父仓库锁定的提交。
+主仓库、SimAI、SimCCL 和 ns-3 的开发分支均为 `pangu`。复现时按上方命令检出各层锁定提交。新克隆的子模块通常处于 detached HEAD，修改前在相应子模块中执行 `git switch pangu`。
 原有许可证与版权声明保留在各源码仓库中。
 
 本次是软件集成冒烟测试，性能数字是模型输出，尚未经过实机校准。

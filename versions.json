@@ -1,22 +1,23 @@
 {
   "SimAI": {
     "url": "https://github.com/zbdhz/SimAI.git",
-    "commit": "b5cdff05c75ea22543b9d41b95918853092ace86",
+    "commit": "23f12620a3e86bef374c03001243b42d8cd3a50c",
     "upstream_url": "https://github.com/aliyun/SimAI.git",
     "upstream_baseline_commit": "a57d765c5478f319c5f5ab6fdc53f9cc7f461743",
-    "branch": "local-rdma"
+    "branch": "pangu"
   },
   "SimCCL": {
     "url": "https://github.com/zbdhz/SimCCL.git",
     "commit": "fd7cd57d16f9bd42e3ccb70911c977e18ec294b9",
     "upstream_url": "https://github.com/aliyun/SimCCL",
-    "upstream_baseline_commit": "fd7cd57d16f9bd42e3ccb70911c977e18ec294b9"
+    "upstream_baseline_commit": "fd7cd57d16f9bd42e3ccb70911c977e18ec294b9",
+    "branch": "pangu"
   },
   "ns-3-alibabacloud": {
     "url": "https://github.com/zbdhz/ns-3-alibabacloud.git",
     "commit": "0c5e494507ab92333a3ab5b2813d0dec6da43a57",
     "upstream_url": "https://github.com/aliyun/ns-3-alibabacloud",
     "upstream_baseline_commit": "3e0c7c1bfbbe9f77890ddcf5e5b9c79fc6dd7437",
-    "branch": "ecn-quadrant-cc-lb"
+    "branch": "pangu"
   }
 }
