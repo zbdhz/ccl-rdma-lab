@@ -6,6 +6,10 @@
 
 这是纯 CPU 离散事件仿真：A100、GPU、NIC 均为模型，不需要 CUDA、物理 GPU 或 RDMA 网卡。
 
+## Token 语义 AlltoAllV
+
+从 [系统地图](docs/pangu/architecture.md) 和 [单 Token 源码走读](docs/pangu/implementation.md) 开始。构建后执行 `python3 run-token-a2av.py check --suite golden`。参见 [实验手册](docs/pangu/experiments.md)、[千卡结果和消融](docs/pangu/results.md) 及 [阶段验证记录](docs/pangu/progress.md)。
+
 ## 获取并构建
 
 ```bash
