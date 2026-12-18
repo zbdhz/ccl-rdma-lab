@@ -1,5 +1,6 @@
 """Reproducible figures, using only measured values, with data beside each plot."""
 
+import json
 from collections import Counter, defaultdict
 from itertools import groupby
 from .metrics import table, read
@@ -57,9 +58,9 @@ def figures(out, raw):
             if x["stage"] == "D" and x["kind"] == "hot_src":
                 values.append(dict(x, run_id=d.name))
         if values:
-            fig, ax = plt.subplots(figsize=(9, 4))
+            fig, (ax, queue_ax) = plt.subplots(2, 1, sharex=True, figsize=(10, 6))
             times = sorted({int(x["t_ns"]) for x in values})
-            delta = __import__("json").loads((d / "resolved_config.json").read_text())["bin_ns"]
+            delta = json.loads((d / "resolved_config.json").read_text())["bin_ns"]
             sources = Counter()
             rates = Counter()
             for x in values:
@@ -77,6 +78,32 @@ def figures(out, raw):
                 xlabel="Simulation time (us)",
                 ylabel="New contiguous payload (Gbps)",
             )
+            hot = values[0]["hot_rank"]
+            access = {
+                (x["node"], x["actual_ifindex"])
+                for x in read(d, "ports")
+                if x["role"] == "access" and x["peer"] == hot
+            }
+            queued = []
+            for x in read(d, "queues"):
+                if x["round"] != "0" or int(x["t_ns"]) > times[-1]:
+                    break
+                if (x["node"], x["port"]) in access:
+                    queued.append(dict(x, run_id=d.name))
+            for node, port in sorted(access):
+                peak = {
+                    int(x["t_ns"]): int(x["peak_bytes"])
+                    for x in queued
+                    if x["node"] == node and x["port"] == port
+                }
+                queue_ax.plot(
+                    [t / 1000 for t in times],
+                    [peak.get(t, float("nan")) / 1e3 for t in times],
+                    label=f"{node}/{port}",
+                )
+            queue_ax.legend(ncol=4)
+            queue_ax.set(xlabel="Simulation time (us)", ylabel="Enqueue peak (kB)")
+            table(folder / "figure_2_queue.csv", queued)
             save(fig, "2_hot", values)
 
     fig, ax = plt.subplots(figsize=(10, 4))
@@ -105,6 +132,63 @@ def figures(out, raw):
     )
     ax.legend(ncol=3)
     save(fig, "3_combine", values)
+
+    if (d / "service.csv").exists():
+        compare = [
+            x
+            for x in raw
+            if x["round"] == 0
+            and x["policy"] in ("S3", "FIFO", "S4")
+            and x["profile"] == sample["profile"]
+            and x["seed"] == sample["seed"]
+            and x["world_size"] == sample["world_size"]
+            and x["routes_sha"] == sample["routes_sha"]
+        ]
+        compare = compare[:3] or [sample]
+        fig, panels = plt.subplots(len(compare), 1, squeeze=False, figsize=(11, 3 * len(compare)))
+        timeline = []
+        for axis, config in zip(panels[:, 0], compare):
+            run = OUT / config["run_id"]
+            start = int(next(s for s in read(run, "stages") if s["stage"] == "C")["start_ns"])
+            bands = defaultdict(list)
+            for x in read(run, "service"):
+                if x["round"] != "0":
+                    break
+                if x["rank"] != "0" or x["kind"] == "D":
+                    continue
+                band = int(x["peer_or_core"]) if x["resource"] == "AIV" else 33
+                a, b = int(x["start_ns"]), int(x["end_ns"])
+                bands[band, x["kind"]].append(((a - start) / 1000, (b - a) / 1000))
+            for x in read(run, "injection"):
+                if x["round"] != "0":
+                    break
+                if x["stage"] == "C" and x["src"] == "0":
+                    bands[35 + int(x["plane"]), "NIC"].append(
+                        ((int(x["t_ns"]) - start) / 1000, int(x["duration_ns"]) / 1000)
+                    )
+            colors = {
+                "local": "#d97706",
+                "remote": "#0891b2",
+                "final": "#be185d",
+                "C": "#475569",
+                "NIC": "#166534",
+            }
+            labels = set()
+            for (band, kind), spans in bands.items():
+                axis.broken_barh(
+                    spans,
+                    (band, 1),
+                    facecolors=colors[kind],
+                    label=kind if kind not in labels else None,
+                )
+                labels.add(kind)
+                timeline.extend(
+                    dict(run_id=run.name, band=band, kind=kind, start_us=a, duration_us=b)
+                    for a, b in spans
+                )
+            axis.set(ylabel=config["policy"] + " rank 0", xlabel="Since FFN end (us)")
+            axis.legend(ncol=5, fontsize=7)
+        save(fig, "3_resources", timeline)
 
     fig, axes = plt.subplots(
         3, 1, figsize=(max(10, len(set((x["profile"], x["policy"]) for x in raw)) * 0.45), 9)

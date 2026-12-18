@@ -3,6 +3,7 @@
 import json
 import os
 import subprocess
+import sys
 import time
 from pathlib import Path
 from .routes import ROOT, OUT, plan, resolve, write, digest
@@ -113,6 +114,20 @@ def batch_write(path, batch):
     tmp.replace(path)
 
 
+def reusable(d,c):
+    try:
+        validation=json.loads((d/"validation.json").read_text())
+        info=json.loads((d/"invocation.json").read_text())
+        manifest=json.loads((d/"manifest.json").read_text())
+        return (validation['status']=='PASS' and info['returncode']==0
+                and manifest['config']==c
+                and info['binary_sha']==digest(ROOT/'SimAI/bin/SimAI_simulator')
+                and all((d/name).exists() for name in ('chunks.csv','stages.csv','results.csv','matrix.csv'))
+                and all(digest(d/name)==value for name,value in manifest['hashes'].items()))
+    except (OSError, KeyError, ValueError):
+        return False
+
+
 def run(args):
     from .suites import suite, timeline
     from .metrics import report
@@ -130,7 +145,7 @@ def run(args):
         work.extend(suite(args.suite, seed))
     batch = dict(
         suite=args.suite,
-        argv=__import__("sys").argv,
+        argv=sys.argv,
         runs=[dict(config=c, status="PLANNED") for c in work],
     )
     previous = {}
@@ -154,10 +169,7 @@ def run(args):
         c = entry["config"]
         refkey = (c["world_size"], c["seed"], c["rounds"])
         history = previous.get(i, {})
-        if (
-            history.get("status") == "PASS"
-            and (OUT / history["run_id"] / "validation.json").exists()
-        ):
+        if history.get("status") == "PASS" and reusable(OUT / history["run_id"], c):
             entry.update(history)
             d = OUT / entry["run_id"]
         else:

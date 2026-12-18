@@ -7,7 +7,8 @@ import statistics as st
 import shlex
 from collections import defaultdict, Counter
 
-from .routes import OUT, write
+from .routes import OUT
+from .analysis import overlap, distributions, settings
 
 
 def table(path, rows, columns=None):
@@ -160,6 +161,7 @@ def report(path):
     out = path.parent
     pairs = defaultdict(dict)
     raw = []
+    overlaps = []
     missing = []
     for x in data["runs"]:
         d = OUT / x.get("run_id", "")
@@ -172,9 +174,10 @@ def report(path):
             raise ValueError(d)
         rows = list(summaries(d))
         raw.extend(rows)
+        overlaps.extend(overlap(d))
         pairs[pairkey(d)][rows[0]["policy"]] = rows
     diffs = []
-    for group in pairs.values():
+    for key, group in pairs.items():
         for baseline, opt in [
             ("S0", "S4"),
             ("S0", "S1"),
@@ -209,6 +212,7 @@ def report(path):
                     "routes_sha",
                 )
             }
+            rec.update(settings=settings(json.loads(key[0])))
             rec.update(
                 base=baseline, opt=opt, base_id=a[0]["run_id"], opt_id=b[0]["run_id"], rounds=len(a)
             )
@@ -218,6 +222,9 @@ def report(path):
                     {name + "_base": x, name + "_opt": y, name + "_drop_pct": 100 * (x - y) / x}
                 )
             diffs.append(rec)
+    ranges = list(distributions(diffs))
+    table(out / "seed_statistics.csv", ranges)
+    table(out / "overlap.csv", overlaps)
     table(out / "paired.csv", diffs)
     table(out / "summary.csv", raw)
     from .plots import figures
@@ -243,6 +250,21 @@ def report(path):
                     **v
                 )
             )
+        if ranges:
+            f.write(
+                "\n## 配对种子分布\n\n表内为时延降幅的中位数和最小至最大值，单位为 %。五个及以上种子的整组重采样区间见 seed_statistics.csv。\n\n"
+            )
+            f.write("|输入|策略|种子数|Dispatch|Combine|整轮|\n|---|---|---:|---:|---:|---:|\n")
+            for v in ranges:
+                cells = [
+                    f"{v[k+'_median_pct']:.2f} [{v[k+'_min_pct']:.2f}, {v[k+'_max_pct']:.2f}]"
+                    for k in ("D_us", "C_us", "round_us")
+                ]
+                f.write(
+                    f"|{v['world_size']} {v['profile']} {v['transport']}|{v['opt']} 对 {v['base']}|{v['seeds']}|"
+                    + "|".join(cells)
+                    + "|\n"
+                )
         if not diffs:
             f.write("\n暂无严格配对。绝对时间见 summary.csv。\n")
     print(out / "report.md", flush=True)
