@@ -1,7 +1,7 @@
 {
   "SimAI": {
     "url": "https://github.com/zbdhz/SimAI.git",
-    "commit": "918a537a17150dab7bd7d304db161a50daa24c01",
+    "commit": "b8f269665ebc6742ea856360caa4bbfc881a8661",
     "upstream_url": "https://github.com/aliyun/SimAI.git",
     "upstream_baseline_commit": "a57d765c5478f319c5f5ab6fdc53f9cc7f461743",
     "branch": "pangu"

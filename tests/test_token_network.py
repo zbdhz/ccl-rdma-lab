@@ -49,3 +49,17 @@ class Network(unittest.TestCase):
         sent=sorted(rows(d,'chunks'),key=lambda x:int(x['first_tx_ns']))
         self.assertEqual([int(next(x for x in sent if x['src']==str(a) and x['stage']=='D')['dst'])//8
                           for a in (0,8,16,24)],[1,2,3,0])
+
+    def test_isolation(self):
+        opts=resolve(world_size=8,profile='G2',tokens_per_rank=7,top_k=8,rounds=4,policy='MF')
+        faults=[(t,'Fplane',-1,-1,3,event,epoch) for t,event,epoch in [
+            (1257,'isolate',1),(10000,'probe',2),(11000,'rebuild',3),(12000,'healthy',4),(13000,'isolate',1)]]
+        d=execute(opts,faults)
+        self.assertEqual(verify(d)['status'],'PASS')
+        x=next(x for x in rows(d,'chunks') if x['stage']=='D' and x['round']=='0' and x['chunk_index']=='3')
+        self.assertEqual(x['plane'],'0')
+        self.assertIn('ignored',{x['event'] for x in rows(d,'recovery')})
+        self.assertIn('reuse',{x['event'] for x in rows(d,'recovery')})
+        timeout=execute(opts,[(1000,'Fall',-1,-1,-1,'isolate',1)])
+        self.assertEqual(verify(timeout)['status'],'TIMEOUT')
+        self.assertEqual(len(rows(timeout,'chunks')),0)
