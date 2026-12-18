@@ -1,0 +1,6 @@
+{
+  "schema": 1, "name": "ep1024-h2-m3", "world_size": 1024,
+  "ranks_per_server": 8, "ep_size": 1024, "experts": 1024,
+  "tokens_per_rank": 64, "top_k": 8, "rounds": 4, "profile": "H2",
+  "transport": "receiver_pxn", "policy": "M3", "planes": 4, "seed": 11
+}
