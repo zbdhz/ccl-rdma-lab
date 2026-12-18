@@ -36,7 +36,7 @@ def topology(d,c,root):
             for x,y in ((a,b),(b,a)):
                 counts[x]+=1
                 if x>=n:
-                    reserve[x]+=4096+3*(rate*delay//8)
+                    reserve[x]+=4096+3*(rate*delay//8)+4*(9000+64)
                 f.write(f'{x},{y},{role},{i},{j},{k},{rate*10**9},{delay},{counts[x]}\n')
     if max(reserve.values())>=c['buffer_mib']*2**20 or max(counts.values())>255:
         raise ValueError('insufficient PFC buffer or port overflow')

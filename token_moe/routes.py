@@ -30,11 +30,17 @@ def resolve(**given):
              reduce_start_ns=100, reduce_input_ns=50, initial_ns=1000, jitter_ns=0, delayed_rank=-1,
              delay_ns=0, hot_sources=4, buffer_mib=32, oversubscription=1, notify_ns=10000,
              probe_ns=50000, rebuild_ns=50000, watchdog_ns=1000000000)
+    for key,v in given.items():
+        if key in c and (not isinstance(v,type(c[key])) or isinstance(v,bool) or
+                         isinstance(v,str) and ('\n' in v or '\r' in v)):
+            raise ValueError('invalid '+key)
     if given.keys()-c.keys():
         raise ValueError(given.keys()-c.keys())
     c.update(given)
     if (n not in (8,12,64,256,1024) or n!=c['ep_size'] or n!=c['experts'] or
-            c['ranks_per_server']!=g or not 1<=k<=min(n,63) or c['dispatch_bytes']!=7176+8*k or
+            c['ranks_per_server']!=g or not 1<=k<=min(n,60) or c['dispatch_bytes']!=7176+8*k or
+            not 0<=c['seed']<2**30 or c['fault_profile'] not in ('none','F0','Fnear','Fremote','Fplane','Fall','Fall_timeout') or
+            (c['fault_profile']!='none' and p!='MF') or
             p not in POLICIES or planes!=c['planes'] or c['total_nic_gbps']!=200 or
             c['schema']!=1 or c['warmup_rounds'] or c['transport'] not in ('receiver_pxn','direct','mixed') or
             c['visibility'] not in ('token','chunk') or c['trace_level'] not in ('aggregate','full') or
@@ -126,5 +132,5 @@ def plan(d,c,events=()):
     (d/'plan.txt').write_text('run_id='+d.name+'\n'+''.join(f'{k}={v}\n' for k,v in c.items()))
     versions={repo:subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT/repo,text=True).strip()
               for repo in ('.','SimAI','SimAI/SimCCL','SimAI/ns-3-alibabacloud')}
-    write(d/'manifest.json',dict(run_id=d.name,versions=versions,synthetic=True,python=sys.version,
+    write(d/'manifest.json',dict(run_id=d.name,versions=versions,synthetic=True,pfc_extra_headroom_bytes=36256,python=sys.version,
          hashes={x.name:digest(x) for x in sorted(d.iterdir())},config=c))

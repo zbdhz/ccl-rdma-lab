@@ -1,7 +1,7 @@
 {
   "SimAI": {
     "url": "https://github.com/zbdhz/SimAI.git",
-    "commit": "d3fef953ed9bfec2e5ac4be2dc22c383d1d9bdc0",
+    "commit": "918a537a17150dab7bd7d304db161a50daa24c01",
     "upstream_url": "https://github.com/aliyun/SimAI.git",
     "upstream_baseline_commit": "a57d765c5478f319c5f5ab6fdc53f9cc7f461743",
     "branch": "pangu"
@@ -15,7 +15,7 @@
   },
   "ns-3-alibabacloud": {
     "url": "https://github.com/zbdhz/ns-3-alibabacloud.git",
-    "commit": "21eb7bfcf4e610107d083f48da9fb8ef06f355ae",
+    "commit": "c0559d6e29572478c63e3d9264d78b93024f537f",
     "upstream_url": "https://github.com/aliyun/ns-3-alibabacloud",
     "upstream_baseline_commit": "3e0c7c1bfbbe9f77890ddcf5e5b9c79fc6dd7437",
     "branch": "pangu"

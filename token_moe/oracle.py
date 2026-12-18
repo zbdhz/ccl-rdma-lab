@@ -141,3 +141,42 @@ def validate(d):
             require(block is None and all(next(it,None) is None for it in (stages,results,loads)),'extra records')
     return dict(status='PASS',missing_slots=0,duplicates=0,logical_byte_delta=0,dependency_violations=0,
                 plane_violations=0,pending=0,timeout=False,**counts)
+
+
+def recovery_checks(d):
+    """Independent absolute-time filter for ALL posts, including unaffected pairs."""
+    with (d/'faults.csv').open() as f:
+        schedule=list(csv.DictReader(f))
+    isolates=[x for x in schedule if x['event']=='isolate']
+    if not isolates:
+        return {}
+    from json import loads
+    c=loads((d/'resolved_config.json').read_text())
+    with (d/'recovery.csv').open() as f:
+        recovery=list(csv.DictReader(f))
+    epoch=-1
+    for x in recovery:
+        if x['event'] in ('isolate','probe','rebuild','healthy'):
+            require(int(x['epoch'])>epoch,'stale recovery')
+            epoch=int(x['epoch'])
+    down=isolates[0]
+    start=int(down['t_ns'])
+    end=next((int(x['t_ns']) for x in schedule if x['event']=='healthy'),10**30)
+    a,b,p=(int(down[k]) for k in ('source','dip','plane'))
+    planes=list(range(c['planes']))
+    affected=0
+    reuse=None
+    with (d/'chunks.csv').open() as f:
+        for row in csv.reader(f):
+            if row[0]=='round':continue
+            t=int(row[14])
+            match=a in (-1,int(row[2])) and b in (-1,int(row[3]))
+            active=planes
+            if match and start<=t<end:
+                active=[i for i in planes if p not in (i,-1)]
+                affected+=1
+            require(active and int(row[11])==active[(int(row[5])+int(row[6]))%len(active)],'wrong fault binding')
+            if match and t>=end and p in (-1,int(row[11])):
+                reuse=t if reuse is None else min(reuse,t)
+    return dict(affected_posts=affected,incorrect_isolations=0,reuse_ns=reuse,
+                recovery_covered=reuse is not None and (affected>0 or p==-1))
