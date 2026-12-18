@@ -118,7 +118,7 @@ def plan(d,c,events=()):
     routes(d,c)
     (d/'faults.csv').write_text('t_ns,scope,source,dip,plane,event,epoch\n'+''.join(','.join(map(str,row))+'\n' for row in events))
     write(d/'resolved_config.json',c)
-    (d/'plan.txt').write_text(''.join(f'{k}={v}\n' for k,v in c.items()))
+    (d/'plan.txt').write_text('run_id='+d.name+'\n'+''.join(f'{k}={v}\n' for k,v in c.items()))
     versions={repo:subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT/repo,text=True).strip()
               for repo in ('.','SimAI','SimAI/SimCCL','SimAI/ns-3-alibabacloud')}
     write(d/'manifest.json',dict(run_id=d.name,versions=versions,synthetic=True,python=sys.version,

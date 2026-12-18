@@ -50,3 +50,94 @@ def reference(d,c):
 
 def verify_result(groups,mask,value,k):
     require(mask==(1<<k)-1 and value==sum(x[1] for x in groups.values()),'incorrect final reduction')
+
+
+def validate(d):
+    """Check every remote copy in both directions, consuming one round at a time."""
+    import json
+    from collections import Counter
+    from contextlib import ExitStack
+    from .routes import digest
+    m=json.loads((d/'manifest.json').read_text())
+    c=m['config']
+    for name,h in m['hashes'].items():
+        require(digest(d/name)==h,'changed '+name)
+    with (d/'run.log').open() as log:
+        require(sum('[token-a2av] enabled' in line for line in log)==1,'entry')
+    counts=Counter()
+    last=0
+    with ExitStack() as stack:
+        def rows(name):
+            f=stack.enter_context((d/(name+'.csv')).open())
+            next(f)
+            return csv.reader(f)
+        stages,results,blocks,loads=map(rows,['stages','results','chunks','planes'])
+        block=next(blocks,None)
+        with (d/'matrix.csv').open('w') as matrix:
+            matrix.write('round,stage,src,dst,mode,copies,bytes\n')
+            for r,items in groupby(reference(d,c),lambda x:x[0]):
+                expected={}
+                pairs=Counter()
+                for _,a,i,groups in items:
+                    expected[a,i]=groups
+                    for mode,b in groups:
+                        if mode!='local':
+                            pairs[a,b,mode]+=1
+                stage={}
+                for s in ('D','C'):
+                    row=next(stages)
+                    start,first,tx,rx,ack,end,rank,logical,wire,num,control=map(int,row[3:])
+                    require(row[1:3]==[str(r),s] and num==len(expected) and start>=last and end>=start and
+                            (not logical or start<=first<=tx<=rx<=end and rx<=ack),'stage timing')
+                    require(logical==sum(pairs.values())*c['dispatch_bytes' if s=='D' else 'combine_bytes'],'volume')
+                    stage[s]=(start,end,ack,logical,wire)
+                    last=end
+                last=max(last,stage['D'][2],stage['C'][2])
+                need=[set(),set()]
+                for (a,i),gs in expected.items():
+                    for mode,b in gs:
+                        if mode!='local':
+                            for entries in need:
+                                entries.add((a,i,b,mode))
+                for (a,b,mode),num in pairs.items():
+                    matrix.write(f"{r},D,{a},{b},{mode},{num},{num*c['dispatch_bytes']}\n")
+                    matrix.write(f"{r},C,{b},{a},{mode},{num},{num*c['combine_bytes']}\n")
+                totals=Counter()
+                seen=set()
+                while block and int(block[0])==r:
+                    s=block[1]
+                    src,dst=map(int,block[2:4])
+                    a,b=(src,dst) if s=='D' else (dst,src)
+                    ids=list(map(int,block[8].split('|')))
+                    size,slot,p,iface,ready,post,first,tx,rx,ack=map(int,block[9:19])
+                    require(0<=p<c['planes'] and iface==p+1==int(block[20]) and int(block[24])>0,'port')
+                    require(stage[s][0]<=ready<=post<=first<=tx<=rx<=ack<=stage[s][2] and rx<=stage[s][1],'chunk timing')
+                    require(size==len(ids)*c['dispatch_bytes' if s=='D' else 'combine_bytes'] and
+                            block[19]=='OK' and (c['policy']=='unlimited' or len(ids)<=c['chunk_cap_tokens']),'chunk')
+                    key=(s,src,dst,block[4],int(block[6]))
+                    require(key not in seen,'duplicate block')
+                    seen.add(key)
+                    for i in ids:
+                        need[s=='C'].remove((a,i,b,block[4]))
+                    totals[s,src,p]+=size
+                    counts['delivered']+=len(ids)
+                    counts['chunks']+=1
+                    block=next(blocks,None)
+                require(not any(need),'missing copies')
+                for s in ('D','C'):
+                    wire=0
+                    for src in range(c['world_size']):
+                        for p in range(c['planes']):
+                            row=next(loads)
+                            require(row[:4]==[str(r),s,str(src),str(p)] and int(row[4])==totals[s,src,p],'NIC accounting')
+                            wire+=int(row[5])
+                    require(wire==stage[s][4],'wire size')
+                counts['planned']+=sum(pairs.values())*2
+                counts['tokens']+=len(expected)
+                for _ in range(len(expected)):
+                    rr,a,i,mask,value,t=map(int,next(results))
+                    require(rr==r and stage['C'][0]<=t<=stage['C'][1],'final timing')
+                    verify_result(expected.pop((a,i)),mask,value,c['top_k'])
+            require(block is None and all(next(it,None) is None for it in (stages,results,loads)),'extra records')
+    return dict(status='PASS',missing_slots=0,duplicates=0,logical_byte_delta=0,dependency_violations=0,
+                plane_violations=0,pending=0,timeout=False,**counts)

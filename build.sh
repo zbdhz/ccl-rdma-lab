@@ -13,7 +13,7 @@ cp -a "$SIMAI_DIR/astra-sim-alibabacloud/astra-sim" "$SIM_DIR/src/applications/"
 mkdir -p "$SIM_DIR/src/applications/SimCCL/mock"
 cp -a "$SIMAI_DIR/SimCCL/src/mock/v2.30/." "$SIM_DIR/src/applications/SimCCL/mock/"
 cd "$SIM_DIR"
-./ns3 configure -d debug --enable-mtp --enable-modules=applications,csma,point-to-point,internet,mtp --disable-examples --disable-tests
+./ns3 configure -d "${BUILD_PROFILE:-debug}" --enable-mtp --enable-modules=applications,csma,point-to-point,internet,mtp --disable-examples --disable-tests
 ./ns3 build AstraSimNetwork -j "${BUILD_JOBS:-2}"
-ln -sfn "$SIM_DIR/build/scratch/ns3.36.1-AstraSimNetwork-debug" "$SIMAI_DIR/bin/SimAI_simulator"
+ln -sfn "$SIM_DIR/build/scratch/ns3.36.1-AstraSimNetwork-${BUILD_PROFILE:-debug}" "$SIMAI_DIR/bin/SimAI_simulator"
 test -x "$SIMAI_DIR/bin/SimAI_simulator"
