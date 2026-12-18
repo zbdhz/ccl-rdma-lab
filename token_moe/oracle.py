@@ -15,7 +15,7 @@ def reference(d,c):
     require(placement==dict(enumerate(range(c['world_size']))),'placement')
     k=c['top_k']
     b=c['tokens_per_rank']
-    ranks=1 if c['profile'].startswith('G') else c['world_size']
+    ranks=1 if c['profile'] in ('G1','GM','GL','G2') else c['world_size']
     count=0
     with (d/'routes.csv').open() as f:
         next(f)

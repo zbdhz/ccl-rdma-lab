@@ -25,7 +25,7 @@ def resolve(**given):
              spines_per_plane=2 if g==4 else 8, total_nic_gbps=200, chunk_cap_tokens=2,
              window_per_rank=8, visibility='token', dispatch_bytes=7176+8*k, combine_bytes=7176,
              fault_profile='none', trace_level='aggregate' if n>=256 else 'full',
-             scan_channels=8, scan_ns=1, reorder_ns=10, gather_ns=10, post_ns=40, local_gbps=2400,
+             bin_ns=1000, scan_channels=8, scan_ns=1, reorder_ns=10, gather_ns=10, post_ns=40, local_gbps=2400,
              local_delay_ns=50, ffn_start_ns=200, ffn_slot_ns=100, reduce_cores=32, local_cores=4,
              reduce_start_ns=100, reduce_input_ns=50, initial_ns=1000, jitter_ns=0, delayed_rank=-1,
              delay_ns=0, hot_sources=4, buffer_mib=32, oversubscription=1, notify_ns=10000,
@@ -38,13 +38,14 @@ def resolve(**given):
             p not in POLICIES or planes!=c['planes'] or c['total_nic_gbps']!=200 or
             c['schema']!=1 or c['warmup_rounds'] or c['transport'] not in ('receiver_pxn','direct','mixed') or
             c['visibility'] not in ('token','chunk') or c['trace_level'] not in ('aggregate','full') or
-            c['profile'] not in 'G1 GM GL U0 U1 H1 H2 L1 LM F1'.split() or
+            c['profile'] not in 'G1 GM GL G2 G3 U0 U1 H1 H2 L1 LM F1'.split() or
             c['local_cores'] not in range(1,c['reduce_cores']) or
+            c['profile']=='G2' and (n!=8 or k!=8) or c['profile']=='G3' and (n!=64 or k!=3 or c['tokens_per_rank']!=1) or
             c['profile']=='H2' and c['rounds']<4 or c['profile'] in ('L1','LM','F1') and (k!=8 or n<64) or
             c['profile']=='U0' and (k!=1 or c['tokens_per_rank']!=n-1 or c['transport']!='direct') or
             c['profile'] in ('G1','GL','GM') and (k!=4 or n!=(12 if c['profile']=='GM' else 8) or c['tokens_per_rank']!=1) or
             any(type(v)!=int or v<0 for key,v in c.items() if not isinstance(v,str) and key!='delayed_rank') or
-            any(c[key]<=0 for key in 'rounds tokens_per_rank scan_channels window_per_rank chunk_cap_tokens post_ns servers_per_leaf spines_per_plane local_gbps combine_bytes oversubscription'.split())):
+            any(c[key]<=0 for key in 'rounds bin_ns tokens_per_rank scan_channels window_per_rank chunk_cap_tokens post_ns servers_per_leaf spines_per_plane local_gbps combine_bytes oversubscription'.split())):
         raise ValueError(f'invalid configuration {c}')
     c.update(dispatch='D0' if p in ('S0','S2','M0') else 'D1',
              combine=('FIFO' if p=='FIFO' else 'strict' if p=='strict' else
@@ -56,6 +57,10 @@ def resolve(**given):
 
 def choices(c, rng, r, src, i):
     n,g,k,f = (c[x] for x in ('world_size','ranks_per_server','top_k','profile'))
+    if f=='G2':
+        return list(range(8))
+    if f=='G3':
+        return [8*h for h in range(4) if h!=src//8] if src<32 else [0,8,16]
     if f.startswith('G'):
         return dict(G1=[0,1,4,5],GM=[0,4,5,8],GL=[0,1,2,3])[f]
     if f=='U0':
@@ -93,7 +98,7 @@ def routes(d,c):
         for r in range(c['rounds']):
             rng=random.Random(f"{c['seed']}/{r}")
             jitter=random.Random(f"{c['jitter_seed']}/{r}")
-            for src in range(1 if c['profile'].startswith('G') else n):
+            for src in range(1 if c['profile'] in ('G1','GM','GL','G2') else n):
                 t=c['initial_ns']+jitter.randint(0,c['jitter_ns'])
                 for i in range(c['tokens_per_rank']):
                     for j,x in enumerate(choices(c,rng,r,src,i)):
