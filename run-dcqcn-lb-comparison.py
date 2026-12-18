@@ -14,6 +14,8 @@ import shutil
 import subprocess
 import tempfile
 
+from rdma_metrics import configure_fixed_ablation, configure_signal_ablation, foreground_metrics
+
 
 LAB = Path(__file__).resolve().parent
 INPUTS = LAB / "inputs/dcqcn-lb-8gpu"
@@ -72,11 +74,13 @@ def analyze(run, mode, seed):
     completed = Counter()
     fcts = {size: [] for size in SIZES}
     cross_intervals = []
+    cross_bytes = 0
     for sip, dip, _, _, size, start, duration, _ in fct_rows:
         src = (int(sip, 16) >> 8) & 0xffff
         dst = (int(dip, 16) >> 8) & 0xffff
         completed[src, dst, int(size)] += 1
         if cross_server(src, dst):
+            cross_bytes += int(size)
             msg_mib = int(size) * RANKS * GPUS_PER_SERVER // MIB
             require(msg_mib in fcts, "Unexpected cross-server QP payload")
             fcts[msg_mib].append(int(duration))
@@ -87,6 +91,7 @@ def analyze(run, mode, seed):
         by_layer = {row[0]: float(row[8]) for row in csv.reader(stream) if row and row[0].startswith("allreduce_")}
 
     pfc_events = len((run / "pfc.txt").read_text().splitlines())
+    counters = foreground_metrics(log, mode, cross_bytes)
     results = []
     for size in SIZES:
         workload_bytes = size * MIB
@@ -108,7 +113,7 @@ def analyze(run, mode, seed):
                             run_pfc_events=pfc_events,
                             run_reordered_packets=int(reorder[1]), run_gap_nacks=int(reorder[2]),
                             run_eecn_weight_updates=int(eecn[1]) if eecn else 0,
-                            run_eecn_window_cc=int(eecn[2]) if eecn else 0))
+                            run_eecn_window_cc=int(eecn[2]) if eecn else 0, **counters))
 
     # NetDevice index 0 is loopback. Each input link consumes one index at each end.
     device_count = Counter()
@@ -142,6 +147,14 @@ def main():
     parser.add_argument("--seed", type=int, default=1, help="Round-robin starting-path seed")
     parser.add_argument("--eecn", action="store_true", help="Include the windowed EECN policy")
     parser.add_argument("--ewma", action="store_true", help="Include the independent ECN EWMA policy")
+    parser.add_argument("--joint", action="store_true", help="Include spatial routing alone and with DCQCN scaling")
+    experiment = parser.add_mutually_exclusive_group()
+    experiment.add_argument("--fixed-ablation", action="store_true", help="Run the fixed and gated DCQCN sweep with shared baselines")
+    experiment.add_argument("--persistence", action="store_true", help="Compare temporal persistence and migration strength")
+    experiment.add_argument("--temporal-stride", type=int, choices=(1, 2, 4),
+                            help="Compare four temporal rules on ACKs i, i-k and i-2k")
+    experiment.add_argument("--verification", action="store_true",
+                            help="Compare post-migration verification with gate, time, hold and arrival controls")
     parser.add_argument("--hot-path", action="store_true",
                         help="Use 20/40 kB ECN thresholds on 100 Gbps ports")
     args = parser.parse_args()
@@ -175,6 +188,12 @@ def main():
     modes = ("ecmp", "random-rr", "eecn-window") if args.eecn else ("ecmp", "random-rr")
     if args.ewma:
         modes += ("eecn-ewma",)
+    if args.joint:
+        modes += ("eecn-joint-lb", "eecn-joint")
+    if args.fixed_ablation or args.persistence:
+        modes = configure_fixed_ablation(modes, args.persistence)
+    if args.temporal_stride or args.verification:
+        modes = configure_signal_ablation(args.temporal_stride or 1, args.verification)
     for mode in modes:
         run = batch / mode
         run.mkdir()

@@ -25,6 +25,9 @@ import shutil
 import subprocess
 import tempfile
 
+from rdma_metrics import (FIXED_MODES, TEMPORAL_MODES, background_metrics,
+                          configure_fixed_ablation, configure_signal_ablation)
+
 LAB = Path(__file__).resolve().parent
 SIMULATOR = LAB / "SimAI/bin/SimAI_simulator"
 SERVERS, GPUS_PER_SERVER, SPINES, LEAVES = 4, 4, 4, 4
@@ -100,11 +103,14 @@ def background_flows(bg_packets, start_us, hot_index=1, per_leaf=8, prior=()):
     return flows
 
 
-def run_mode(workdir, mode, seed, background, warmup_us, hot_index, window_us, collective, diagnostics):
+def run_mode(workdir, mode, seed, background, warmup_us, hot_index, window_us, collective, diagnostics,
+             sample_us=0):
     workdir.mkdir()
     shutil.copyfile(LAB / "inputs/SimAI.conf", workdir / "SimAI.conf")
     with (workdir / "SimAI.conf").open("a") as f:
         f.write("BACKGROUND_FILE background.txt\n")
+        if sample_us:
+            f.write(f"BACKGROUND_SAMPLE_US {sample_us}\n")
     (workdir / "background.txt").write_text("".join(f"{s} {d} {p} {t} {sp}\n" for s, d, p, t, sp in background))
     (workdir / "flow.txt").write_text("0\n")
     (workdir / "trace.txt").write_text("0\n")
@@ -127,6 +133,7 @@ def run_mode(workdir, mode, seed, background, warmup_us, hot_index, window_us, c
         export_diagnostics(workdir)
     r = analyze(workdir, mode, seed, 16, SERVERS, GPUS_PER_SERVER, SPINES, collective=collective,
                 expected_pairs=16 * 15)
+    r.update(background_metrics(workdir, background, sample_us))
     # Load actually carried by the hot uplink of each Leaf during the run (Gbps).
     # The original scenario uses the calibrated uplink index 1.
     if hot_index == 1 and len({flow[3] for flow in background}) == 1:
@@ -141,6 +148,8 @@ def export_diagnostics(workdir):
                    "previous_valid,previous_rate,old_weight,new_weight,consecutive"),
         "route": "time_ns,src,dst,sport,seq,path,switch_id,port_id",
     }
+    if workdir.name.startswith("eecn-joint") or workdir.name in FIXED_MODES + TEMPORAL_MODES:
+        headers["joint"] = "time_ns,src,dst,sport,path,valid_paths,hot_paths,old_weight,new_weight,decrease_scale"
     for kind, header in headers.items():
         fields = [r"[0-9]+(?:\.[0-9]+)?" for _ in header.split(",")]
         pattern = re.compile(rf"\[eecn-{kind}\] (" + ",".join(fields) + r")(?=\r?$)")
@@ -167,6 +176,7 @@ def main():
     ap.add_argument("--eecn", action="store_true")
     ap.add_argument("--ablation", action="store_true", help="Compare packet RR, spatial ECN and spatiotemporal ECN")
     ap.add_argument("--ewma", action="store_true", help="Include the independent ECN EWMA policy")
+    ap.add_argument("--joint", action="store_true", help="Include spatial routing alone and with DCQCN scaling")
     ap.add_argument("--bg-packets", type=int, default=2000, help="background flow size in units of 1000 payload bytes")
     ap.add_argument("--warmup-us", type=int, default=300, help="delay of the collective after background start")
     ap.add_argument("--hot-index", type=int, default=1, help="Leaf uplink index (0..3) to saturate")
@@ -174,9 +184,24 @@ def main():
     ap.add_argument("--window-us", type=int, default=16, help="Shared ACK observation window for EECN ablation")
     ap.add_argument("--second-hot-start-us", type=int,
                     help="Start a second batch pinned to the next uplink at this simulation time")
+    ap.add_argument("--same-uplink", action="store_true",
+                    help="Pin the second batch to the original uplink for a matched control")
     ap.add_argument("--size-mib", type=int, default=4)
     ap.add_argument("--diagnostics", action="store_true")
+    experiment = ap.add_mutually_exclusive_group()
+    experiment.add_argument("--fixed-ablation", action="store_true", help="Run the fixed and gated DCQCN sweep with shared baselines")
+    experiment.add_argument("--persistence", action="store_true", help="Compare temporal persistence and migration strength")
+    experiment.add_argument("--temporal-stride", type=int, choices=(1, 2, 4),
+                            help="Compare four temporal rules on ACKs i, i-k and i-2k")
+    experiment.add_argument("--verification", action="store_true",
+                            help="Compare post-migration verification with gate, time, hold and arrival controls")
+    ap.add_argument("--bg-sample-us", type=int, default=0, help="Sample cumulative background ACKs at this absolute time")
     args = ap.parse_args()
+    if args.same_uplink and args.second_hot_start_us is None:
+        ap.error("--same-uplink requires --second-hot-start-us")
+    if not 0 <= args.bg_sample_us <= 0xffffffff or args.warmup_us < 0 or (
+            args.second_hot_start_us is not None and args.second_hot_start_us < 1):
+        ap.error("Invalid sample time, foreground delay or second batch start")
     if args.size_mib <= 0:
         ap.error("--size-mib must be positive")
     collective = f"alltoall_{args.size_mib}MiB"
@@ -186,6 +211,7 @@ def main():
     if args.bg_per_leaf * LEAVES * batches > 65536 - BG_DPORT_BASE:
         ap.error("Too many background flows for the reserved destination ports")
 
+    (LAB / "results").mkdir(exist_ok=True)
     batch = Path(tempfile.mkdtemp(prefix="scenario-a-", dir=LAB / "results"))
     print(f"Results: {batch}", flush=True)
     topo = importlib.util.spec_from_file_location("gen_rail_topo", LAB / "gen-rail-topo.py")
@@ -198,22 +224,34 @@ def main():
         f"{collective} -1 0 ALLTOALL {args.size_mib * 1024**2} 0 NONE 0 0 NONE 0 0\n")
     background = background_flows(args.bg_packets, 1, args.hot_index, args.bg_per_leaf)
     if args.second_hot_start_us is not None:
+        second_index = args.hot_index if args.same_uplink else (args.hot_index + 1) % SPINES
         background += background_flows(args.bg_packets, args.second_hot_start_us,
-                                       (args.hot_index + 1) % SPINES, args.bg_per_leaf, prior=background)
+                                       second_index, args.bg_per_leaf, prior=background)
     for index, (s, d, p, t, sp) in enumerate(background):
         print(f"background {s:2d}->{d:2d}  dport={BG_DPORT_BASE + index}  "
               f"sport={sp}  leaf={20 + s // GPUS_PER_SERVER}  start_us={t}", flush=True)
-    modes = (("random-rr", "eecn-spatial", "eecn-spatiotemporal") if args.ablation
-             else ("ecmp", "random-rr", "eecn-window") if args.eecn else ("ecmp", "random-rr"))
+    modes = ("random-rr",) if args.ablation else ("ecmp", "random-rr")
+    if args.eecn:
+        modes += ("eecn-window",)
+    if args.ablation:
+        modes += ("eecn-spatial", "eecn-spatiotemporal")
     if args.ewma:
         modes += ("eecn-ewma",)
+    if args.joint:
+        modes += ("eecn-joint-lb", "eecn-joint")
+    if args.fixed_ablation or args.persistence:
+        modes = configure_fixed_ablation(modes, args.persistence)
+    if args.temporal_stride or args.verification:
+        modes = configure_signal_ablation(args.temporal_stride or 1, args.verification)
     results = []
     for mode in modes:
         print(f"Running DCQCN + {mode}", flush=True)
-        r = run_mode(batch / mode, mode, args.seed, background, args.warmup_us, args.hot_index, args.window_us, collective, args.diagnostics)
+        r = run_mode(batch / mode, mode, args.seed, background, args.warmup_us, args.hot_index,
+                     args.window_us, collective, args.diagnostics, args.bg_sample_us)
         results.append(r)
         print(f"  {mode}: alltoall={r['alltoall_us']:.1f}us span={r['foreground_qp_span_us']:.1f}us "
               f"p99={r['cross_p99_fct_us']:.1f}us "
+              f"bg_qps={r['bg_qps']} bg_p99={r['bg_p99_fct_us']:.1f}us "
               f"max/min={r['uplink_max_over_min']:.3f} marked={r['uplink_marked']} "
               f"weight_updates={r['weight_updates']} hot_uplink_Gbps={r.get('hot_uplink_Gbps')}", flush=True)
     write_csv(batch / "comparison.csv", [{k: v for k, v in r.items() if not isinstance(v, list)}
@@ -222,6 +260,8 @@ def main():
                "scenario": "A", "ranks": 16, "size_mib": args.size_mib, "background_packets": args.bg_packets,
                "warmup_us": args.warmup_us, "hot_index": args.hot_index, "bg_per_leaf": args.bg_per_leaf,
                "second_hot_start_us": args.second_hot_start_us, "window_us": args.window_us,
+               "same_uplink": args.same_uplink,
+               "bg_sample_us": args.bg_sample_us,
                "background": [list(f) for f in background],
                "cases": results}
     (batch / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")

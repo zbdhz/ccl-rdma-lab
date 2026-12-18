@@ -21,6 +21,8 @@ import shutil
 import subprocess
 import tempfile
 
+from rdma_metrics import configure_fixed_ablation, configure_signal_ablation, foreground_metrics
+
 LAB = Path(__file__).resolve().parent
 SIMULATOR = LAB / "SimAI/bin/SimAI_simulator"
 MIB = 1024 * 1024
@@ -75,6 +77,7 @@ def analyze(run, mode, seed, gpus, servers, gpus_per_server, spines,
                 if l.strip() and int(l.split()[3]) < 65000]  # drop background QPs
     require(len({tuple(r[:4]) for r in fct_rows}) == len(fct_rows), "Duplicate QP completions")
     cross = []
+    cross_bytes = 0
     completed = Counter()
     expected = Counter((int(f["src"]), int(f["dest"]), int(f["flow_size"])) for f in flows)
     starts, ends = [], []
@@ -87,6 +90,7 @@ def analyze(run, mode, seed, gpus, servers, gpus_per_server, spines,
         ends.append(int(start) + int(dur))
         if src // gpus_per_server != dst // gpus_per_server:
             cross.append(int(dur))
+            cross_bytes += int(size)
     require(completed == expected, "Foreground completion endpoints or bytes differ from the plan")
     cross.sort()
     require(cross, "No cross-server QPs")
@@ -129,13 +133,25 @@ def analyze(run, mode, seed, gpus, servers, gpus_per_server, spines,
                 uplink_marked=up_marked,
                 reordered_packets=int(reorder[1]), gap_nacks=int(reorder[2]),
                 weight_updates=int(eecn[1]) if eecn else 0,
-                window_cc=int(eecn[2]) if eecn else 0)
+                window_cc=int(eecn[2]) if eecn else 0,
+                **foreground_metrics(log, mode, cross_bytes))
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--eecn", action="store_true")
+    ap.add_argument("--ewma", action="store_true", help="Include EWMA routing")
+    ap.add_argument("--joint", action="store_true", help="Include spatial routing alone and with DCQCN scaling")
+    experiment = ap.add_mutually_exclusive_group()
+    experiment.add_argument("--fixed-ablation", action="store_true", help="Run the fixed and gated DCQCN sweep with shared baselines")
+    experiment.add_argument("--persistence", action="store_true", help="Compare temporal persistence and migration strength")
+    experiment.add_argument("--temporal-stride", type=int, choices=(1, 2, 4),
+                            help="Compare four temporal rules on ACKs i, i-k and i-2k")
+    experiment.add_argument("--verification", action="store_true",
+                            help="Compare post-migration verification with gate, time, hold and arrival controls")
+    ap.add_argument("--uplink-gbps", type=int, choices=(50, 100, 200), default=200,
+                    help="Rate of every Leaf-Spine link before any single hot-link override")
     ap.add_argument("--servers", type=int, default=4)
     ap.add_argument("--gpus-per-server", type=int, default=4)
     ap.add_argument("--spines", type=int, default=4)
@@ -161,7 +177,7 @@ def main():
         for key, threshold in (("KMIN_MAP", 20), ("KMAX_MAP", 40)):
             config_text, n = re.subn(rf"(?m)^({key} .*?\b50000000000 )\d+", rf"\g<1>{threshold}", config_text)
             require(n == 1, f"No 50 Gbps {key} entry")
-    topo = generate(args.servers, args.gpus_per_server, args.spines, 200, 200, slow)
+    topo = generate(args.servers, args.gpus_per_server, args.spines, args.uplink_gbps, 200, slow)
     (batch / "topology.txt").write_text(topo)
     (batch / "alltoall.txt").write_text(build_workload(gpus))
     (batch / "SimAI.conf").write_text(config_text)
@@ -171,6 +187,14 @@ def main():
                     SIMAI_PROTO_AWARE="1", SIMAI_DUMP_DETAILED_FLOWS="1",
                     SIMAI_RDMA_RR_SEED=str(args.seed))
     modes = ("ecmp", "random-rr", "eecn-window") if args.eecn else ("ecmp", "random-rr")
+    if args.ewma:
+        modes += ("eecn-ewma",)
+    if args.joint:
+        modes += ("eecn-joint-lb", "eecn-joint")
+    if args.fixed_ablation or args.persistence:
+        modes = configure_fixed_ablation(modes, args.persistence)
+    if args.temporal_stride or args.verification:
+        modes = configure_signal_ablation(args.temporal_stride or 1, args.verification)
     results = []
     for mode in modes:
         run = batch / mode
@@ -193,7 +217,8 @@ def main():
     write_csv(batch / "comparison.csv", results)
     summary = {"status": "PASS", "simulator_sha256": hashlib.sha256(SIMULATOR.read_bytes()).hexdigest(),
                "ranks": gpus, "gpus_per_server": args.gpus_per_server, "spines": args.spines,
-               "workload": "alltoall_16MiB", "hot_uplink": args.hot_uplink, "cases": results}
+               "workload": "alltoall_16MiB", "hot_uplink": args.hot_uplink,
+               "uplink_gbps": args.uplink_gbps, "cases": results}
     (batch / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     print(f"Comparison: {batch / 'comparison.csv'}")
 

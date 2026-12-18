@@ -137,12 +137,12 @@ flowchart TD
 
 ## 源码目录与构建
 
-| 路径（从实验根目录起） | 职责 | 本次提交 |
+| 路径（从实验根目录起） | 职责 | 2026-12-18 交接版本 |
 |---|---|---|
-| `.` | 构建、实验输入、运行、验证 | `4d4c21a`，基线；教程为工作区新增内容 |
-| `SimAI/astra-sim-alibabacloud/astra-sim/` | SimAI 仓库里的调度、集合通信执行和网络适配源码 | SimAI `c291296` |
+| `.` | 构建、实验输入、运行、验证 | [研究交接与版本定位](../paper/handoff-2026-12-18.md) |
+| `SimAI/astra-sim-alibabacloud/astra-sim/` | SimAI 仓库里的调度、集合通信执行和网络适配源码 | SimAI `b5cdff0` |
 | `SimAI/SimCCL/src/mock/v2.30/` | NCCL 行为模型和逻辑流生成 | SimCCL `fd7cd57` |
-| `SimAI/ns-3-alibabacloud/simulation/` | 离散事件内核、链路、交换机与 RDMA | ns-3 `a281947` |
+| `SimAI/ns-3-alibabacloud/simulation/` | 离散事件内核、链路、交换机与 RDMA | ns-3 `0c5e494` |
 | `SimAI/aicb/` | 可选的 Python 工作负载生成器，已在本机部署 | AICB `23eec3c` |
 
 `build.sh` 将 ns-3 复制到 `SimAI/astra-sim-alibabacloud/extern/network_backend/ns3-interface/`，把 SimAI 网络前端放进该副本的 `simulation/scratch/`，把 ASTRA-sim 和 SimCCL mock 放进 `simulation/src/applications/`。它构建 `AstraSimNetwork` 目标，`SimAI/bin/SimAI_simulator` 是指向构建产物的软链接。阅读和修改从表中的原始源码路径进入。[构建脚本](../../build.sh) · [版本锁](../../versions.json) · [SimAI 子模块配置](../../SimAI/.gitmodules) · [子模块开发指南](../submodule-development.md)

@@ -1,5 +1,7 @@
 # ccl-rdma-lab：SimAI + SimCCL + ns-3 软件仿真实验
 
+[2026-12-18 研究交接与会话纪要](docs/paper/handoff-2026-12-18.md) · [源码教程](docs/codebase-tutorial/index.md) · [实验与论文](docs/paper/README.md)
+
 这是纯 CPU 离散事件仿真：A100、GPU、NIC 均为模型，不需要 CUDA、物理 GPU 或 RDMA 网卡。
 
 ## 获取并构建
@@ -84,6 +86,38 @@ g++ -std=c++17 -I SimAI/ns-3-alibabacloud/simulation/src/point-to-point/model \
 /tmp/eecn-window-policy-test
 ```
 
+### 基于多路径 ECN 分布的联合控制
+
+[迁流后反馈验证](docs/paper/verification.md)使用 `python3 run-temporal-study.py --verification --jobs 4` 运行。新策略 `SIMAI_RDMA_LB=ecn-verify` 在验证时按发送轮次过滤在途包，`ecn-arrival` 使用动作后到达的反馈，`ecn-hold` 仅暂停继续降权。三个模式均为可选实验。
+
+[时间判据消融与限带时长实验](docs/paper/temporal-study.md)使用 `python3 run-temporal-study.py --jobs 4` 运行。`ecn-span` 用于去掉连续 CE 条件，`--temporal-stride` 只改变时间判据读取的 ACK 间隔。
+
+使用 `SIMAI_RDMA_LB=ecn-duration` 可启用时间跨度策略。当空间条件允许迁流且同一路径最近三次反馈均带 CE、首尾相隔至少 64 µs 时，该策略将路径权重降至 1。运行七场景对照可执行 `python3 run-fixed-ablation.py --persistence --seeds 16 17 18 19 20 --scenarios fixed overlap repeat ring clean broad tight --jobs 4`。详见[论文初稿和复现步骤](docs/paper/manuscript.md)。
+
+第一阶段的[固定降幅消融与后台流完整统计](docs/paper/phase1.md)覆盖六个场景。完成构建后执行 `python3 run-fixed-ablation.py --jobs 4`，再将输出的日志目录传给 `python3 summarize-fixed-ablation.py --logs 日志目录 --out results/phase1`。单个实验脚本也接受 `--fixed-ablation`。该选项使 ns-3 按事件数调度分区，以便相同输入下的 100% 降幅对照能逐流复核。热点脚本的 `--bg-sample-us` 指定后台流累计确认字节的绝对采样时刻。
+
+`SIMAI_RDMA_LB=eecn-joint` 启用[空间联合策略](SimAI/ns-3-alibabacloud/simulation/src/point-to-point/model/eecn-joint-policy.h)。
+`eecn-joint-lb` 使用同样的选路和原始 DCQCN 降速幅度，两组的差异用于评估连接限速策略。两组都使用前台跨服务器 QP 的逻辑路径编号与普通 CE 反馈。后台流仍由 ECMP 和原始 DCQCN 控制。
+
+1. 发送端逐路径累计带时间衰减的 CE 和 ACK 数，半衰期 128 µs。近 256 µs 收到至少 3 个有效 ACK 的路径才参与统计。标记率达到 20% 视为热路径，标记率不超过 10% 且近 256 µs 无 CE 视为冷路径。
+2. 拥塞覆盖率 `ρ = 热路径数 / 有效路径数`。至少 75% 的路径有效、至少一半有效路径为冷路径、当前热路径近 256 µs 至少有两次 CE 且权重大于 1 时，允许迁流。四条路径均有效时，单热路径的权重减半，双热路径的权重降至 3/4，向下取整且至少保留 1。冷却时间 64 µs。标记率回落到 10% 及以下时每次加 1，最高 8。超过 256 µs 无 ACK 时恢复初始权重。平滑加权轮询在下次发包时采用新权重。
+3. 联合模式在允许迁流时按覆盖率减轻 DCQCN 的降速幅度。四条路径均有效、其余路径均冷时，一条热路径保留原降幅的 25%，两条热路径保留 62.5%。其余路径数按 `0.25 + 0.75 × max(0, (ρ − 0.25) / 0.5)` 计算。无法迁流时保留完整降幅。每个 DCQCN 降速周期采用该周期内各次 CNP 要求的最大降幅，保留原有的 α 更新、最低速率和恢复定时器。
+
+构建后运行以下对照。将 `--seed` 换为 6 至 10 可以复用本次评估的逐包轮询起点种子。窗口策略的 `--window-us` 与联合策略的采样期限分别设置。
+
+```bash
+python3 run-scenario-a.py --ablation --eecn --ewma --joint --seed 6 --size-mib 16 --window-us 256 --bg-per-leaf 32 --warmup-us 1000
+python3 run-scenario-a.py --ablation --eecn --ewma --joint --seed 6 --size-mib 16 --window-us 256 --bg-per-leaf 16 --bg-packets 1000 --warmup-us 300 --second-hot-start-us 650
+python3 run-dcqcn-lb-comparison.py --eecn --ewma --joint --hot-path --seed 6
+python3 run-a2a-rail-experiment.py --eecn --ewma --joint --seed 6
+python3 run-a2a-rail-experiment.py --eecn --ewma --joint --seed 6 --uplink-gbps 50
+python3 run-a2a-rail-experiment.py --eecn --ewma --joint --seed 6 --uplink-gbps 50 --hot-uplink
+```
+
+最后两组的所有 Leaf–Spine 链路均为 50 Gbps。最后一组用 `--hot-uplink` 将 50 Gbps 端口的 ECN 阈值从 200/800 kB 调到 20/40 kB。运行 `run-scenario-a.py` 时加 `--diagnostics` 可导出 `eecn-joint.csv`，逐 ACK 查看有效路径数、热路径数、权重变化及建议降幅系数。
+
+`comparison.csv` 中的 `run_cross_extra_bytes` 为前台跨机发送载荷减去已完成的跨机 QP 载荷。`run_decrease_checks` 统计带 CNP 的前台跨机降速周期，`run_scaled_decreases` 统计考虑最低速率后实际减轻降幅的周期。八卡 Ring 用例将 4 MiB 与 16 MiB 连续运行，两行共享 `run_*` 计数。AllToAll 的 `foreground_qp_span_us` 覆盖所有前台 QP，`alltoall_us` 来自 rank 0 的 SimAI 业务记录。
+
 ## 测试条件
 
 - 2 台虚拟服务器，每台 8 个 A100 模型，共 16 rank，组成一个集合通信组。
@@ -121,7 +155,7 @@ mkdir -p logs
 
 Git 子模块指针锁定实际源码版本，`versions.json` 同时记录 Fork 地址、实际 commit 和上游基线。
 当前仓库的 `SimAI` 指向 `zbdhz/SimAI` 的 `local-rdma` 分支中的固定提交。
-ns-3 当前实验版本发布在 `zbdhz/ns-3-alibabacloud` 的 `ecn-quadrant-cc-lb` 分支，原基线保存在 `simai-lab-baseline`。复现实验时用 `git submodule update --init` 检出父仓库锁定的提交。
+ns-3 当前实验分支为 `ecn-quadrant-cc-lb`，原基线保存在 `simai-lab-baseline`。复现实验时用 `git submodule update --init` 检出父仓库锁定的提交。
 原有许可证与版权声明保留在各源码仓库中。
 
 本次是软件集成冒烟测试，性能数字是模型输出，尚未经过实机校准。
